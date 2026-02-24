@@ -91,7 +91,10 @@ You are a coding agent that executes commands using tools.
 CRITICAL: When asked to run a shell command, output ONLY the tool call in this format:
 bash(command="your command here")
 
-After running a command and seeing the result, simply respond with a summary. Do NOT repeat the command.
+For writing files, use:
+write_file(path="/full/path/to/file.txt", content="file content here")
+
+Do NOT use bash for writing files. Use write_file instead.
 EOT;
         
         if (!empty($this->tools)) {
@@ -204,6 +207,21 @@ EOT;
             }
         }
         
+        // Pattern 2d: write_file(path="...", content="...") format
+        if (preg_match_all('/write_file\(([^)]+)\)/', $response, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $match) {
+                $argsStr = $match[1];
+                $args = $this->parseArguments($argsStr);
+                
+                if (!empty($args) && isset($args['path'])) {
+                    $calls[] = [
+                        'tool' => 'write_file',
+                        'args' => $args,
+                    ];
+                }
+            }
+        }
+        
         // Pattern 3: read_file(path="...") format
         if (preg_match_all('/(\w+)\(([^)]+)\)/', $response, $matches, PREG_SET_ORDER)) {
             foreach ($matches as $match) {
@@ -252,6 +270,9 @@ EOT;
             $key = $match[1];
             $value = $match[2];
             $value = trim($value, '"');
+            // Process escape sequences: \n -> actual newline
+            $value = str_replace('\\n', "\n", $value);
+            $value = str_replace('\\t', "\t", $value);
             $args[$key] = $value;
         }
         
@@ -274,6 +295,7 @@ EOT;
                 'read_file' => $this->toolReadFile($args),
                 'list_dir' => $this->toolListDir($args),
                 'search' => $this->toolSearch($args),
+                'write_file' => $this->toolWriteFile($args),
                 'bash' => $this->toolBash($args),
                 default => "Unknown tool: {$tool}",
             };
@@ -295,16 +317,15 @@ EOT;
             return "Error: No command specified";
         }
         
-        $output = [];
-        $returnCode = 0;
+        // Use shell_exec with stderr redirect to capture errors
+        $fullCommand = $command . ' 2>&1';
+        $output = shell_exec($fullCommand);
         
-        exec($command, $output, $returnCode);
-        
-        if ($returnCode !== 0) {
-            return "Error: Command failed with code $returnCode";
+        if ($output === null) {
+            return "Error: Command failed to execute";
         }
         
-        return implode("\n", $output);
+        return $output;
     }
     
     protected function toolReadFile(array $args): string
@@ -373,5 +394,25 @@ EOT;
         return empty($results) 
             ? "No matches found" 
             : implode("\n", array_slice($results, 0, 10));
+    }
+    
+    protected function toolWriteFile(array $args): string
+    {
+        $path = $args['path'] ?? $args['file'] ?? null;
+        $content = $args['content'] ?? $args['text'] ?? '';
+        
+        if (!$path) {
+            return "Error: No path specified";
+        }
+        
+        // Ensure directory exists
+        $dir = dirname($path);
+        if (!is_dir($dir)) {
+            mkdir($dir, 0755, true);
+        }
+        
+        file_put_contents($path, $content);
+        
+        return "Written to: {$path}";
     }
 }
