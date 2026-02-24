@@ -180,6 +180,30 @@ EOT;
             }
         }
         
+        // Pattern 2c: bash(command=value) unquoted - extract everything inside parens
+        if (preg_match_all('/bash\(([^)]+)\)/', $response, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $match) {
+                $inner = $match[1];
+                // Extract command value if it's key=value format
+                if (preg_match('/command\s*=\s*(.+)/', $inner, $cmdMatch)) {
+                    $command = trim($cmdMatch[1]);
+                } else {
+                    $command = trim($inner);
+                }
+                // Skip if already captured or placeholder
+                if (in_array('bash', array_column($calls, 'tool'))) {
+                    continue;
+                }
+                if (empty($command) || $command === '...' || str_contains($command, '...')) {
+                    continue;
+                }
+                $calls[] = [
+                    'tool' => 'bash',
+                    'args' => ['command' => $command],
+                ];
+            }
+        }
+        
         // Pattern 3: read_file(path="...") format
         if (preg_match_all('/(\w+)\(([^)]+)\)/', $response, $matches, PREG_SET_ORDER)) {
             foreach ($matches as $match) {
